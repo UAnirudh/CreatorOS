@@ -1,0 +1,340 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [vector]
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  emailVerified DateTime?
+  image         String?
+  passwordHash  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  accounts       Account[]
+  sessions       Session[]
+  creatorProfile CreatorProfile?
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model CreatorProfile {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  displayName String
+  bio         String?
+  avatarUrl   String?
+  timezone    String   @default("UTC")
+  onboarded   Boolean  @default(false)
+  plan        Plan     @default(FREE)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user                User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platformConnections PlatformConnection[]
+  audienceMembers     AudienceMember[]
+  interactions        Interaction[]
+  insights            Insight[]
+  aiSuggestions       AiSuggestion[]
+  auditLogs           AuditLog[]
+
+  @@index([userId])
+  @@map("creator_profiles")
+}
+
+enum Plan {
+  FREE
+  PRO
+  TEAM
+}
+
+enum Platform {
+  YOUTUBE
+  TIKTOK
+  INSTAGRAM
+  THREADS
+  X
+  DISCORD
+  EMAIL
+  LINKEDIN
+}
+
+model PlatformConnection {
+  id              String    @id @default(cuid())
+  creatorId       String
+  platform        Platform
+  platformUserId  String
+  platformUsername String?
+  accessToken     String    @db.Text
+  refreshToken    String?   @db.Text
+  tokenExpiresAt  DateTime?
+  scopes          String[]
+  isActive        Boolean   @default(true)
+  lastSyncAt      DateTime?
+  syncCursor      String?
+  metadata        Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  creator      CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  interactions Interaction[]
+
+  @@unique([creatorId, platform, platformUserId])
+  @@index([creatorId])
+  @@index([platform])
+  @@map("platform_connections")
+}
+
+model AudienceMember {
+  id                String   @id @default(cuid())
+  creatorId         String
+  canonicalUsername  String?
+  displayName       String?
+  avatarUrl         String?
+  email             String?
+  firstSeenAt       DateTime @default(now())
+  lastSeenAt        DateTime @default(now())
+  totalInteractions Int      @default(0)
+  platforms         Json     @default("[]")
+  metadata          Json?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  creator           CreatorProfile    @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  interactions      Interaction[]
+  memories          AudienceMemory[]
+  tags              AudienceTagLink[]
+  relationshipScore RelationshipScore?
+  embedding         Unsupported("vector(1536)")?
+
+  @@unique([creatorId, canonicalUsername])
+  @@index([creatorId])
+  @@index([creatorId, lastSeenAt])
+  @@index([creatorId, totalInteractions])
+  @@map("audience_members")
+}
+
+enum InteractionType {
+  COMMENT
+  REPLY
+  DIRECT_MESSAGE
+  EMAIL
+  MENTION
+  SUPER_CHAT
+  MEMBERSHIP
+  PURCHASE
+  FOLLOW
+  LIKE
+}
+
+model Interaction {
+  id                String          @id @default(cuid())
+  creatorId         String
+  audienceMemberId  String
+  connectionId      String?
+  platform          Platform
+  interactionType   InteractionType
+  platformMessageId String?
+  content           String?         @db.Text
+  contentUrl        String?
+  parentId          String?
+  isCreatorResponse Boolean         @default(false)
+  sentiment         Float?
+  metadata          Json?
+  platformTimestamp  DateTime
+  createdAt         DateTime        @default(now())
+
+  creator        CreatorProfile      @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  audienceMember AudienceMember      @relation(fields: [audienceMemberId], references: [id], onDelete: Cascade)
+  connection     PlatformConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  parent         Interaction?        @relation("InteractionThread", fields: [parentId], references: [id])
+  replies        Interaction[]       @relation("InteractionThread")
+
+  @@unique([platform, platformMessageId])
+  @@index([creatorId, platformTimestamp])
+  @@index([audienceMemberId])
+  @@index([creatorId, platform])
+  @@index([creatorId, interactionType])
+  @@map("interactions")
+}
+
+model AudienceMemory {
+  id               String   @id @default(cuid())
+  audienceMemberId String
+  summary          String   @db.Text
+  interests        String[]
+  traits           String[]
+  confidenceScore  Float    @default(0.5)
+  version          Int      @default(1)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  audienceMember AudienceMember @relation(fields: [audienceMemberId], references: [id], onDelete: Cascade)
+
+  @@index([audienceMemberId])
+  @@map("audience_memories")
+}
+
+model AudienceTag {
+  id        String   @id @default(cuid())
+  creatorId String
+  name      String
+  color     String   @default("#6366f1")
+  createdAt DateTime @default(now())
+
+  members AudienceTagLink[]
+
+  @@unique([creatorId, name])
+  @@map("audience_tags")
+}
+
+model AudienceTagLink {
+  id               String   @id @default(cuid())
+  tagId            String
+  audienceMemberId String
+  createdAt        DateTime @default(now())
+
+  tag            AudienceTag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+  audienceMember AudienceMember @relation(fields: [audienceMemberId], references: [id], onDelete: Cascade)
+
+  @@unique([tagId, audienceMemberId])
+  @@map("audience_tag_links")
+}
+
+enum RelationshipTier {
+  CASUAL_VIEWER
+  ENGAGED_SUPPORTER
+  CORE_COMMUNITY
+  SUPERFAN
+}
+
+model RelationshipScore {
+  id               String           @id @default(cuid())
+  audienceMemberId String           @unique
+  score            Int              @default(0)
+  tier             RelationshipTier @default(CASUAL_VIEWER)
+  interactionCount Int              @default(0)
+  recencyBoost     Float            @default(0)
+  engagementDepth  Float            @default(0)
+  creatorResponses Int              @default(0)
+  purchaseCount    Int              @default(0)
+  calculatedAt     DateTime         @default(now())
+
+  audienceMember AudienceMember @relation(fields: [audienceMemberId], references: [id], onDelete: Cascade)
+
+  @@index([audienceMemberId])
+  @@index([score(sort: Desc)])
+  @@map("relationship_scores")
+}
+
+enum InsightType {
+  UNRESPONDED
+  GROWTH_TREND
+  ENGAGEMENT_SPIKE
+  PURCHASE_SIGNAL
+  CHURN_RISK
+  SEGMENT_GROWTH
+  TOP_SUPPORTER
+}
+
+model Insight {
+  id          String      @id @default(cuid())
+  creatorId   String
+  type        InsightType
+  title       String
+  description String      @db.Text
+  data        Json?
+  priority    Int         @default(0)
+  isRead      Boolean     @default(false)
+  isDismissed Boolean     @default(false)
+  expiresAt   DateTime?
+  createdAt   DateTime    @default(now())
+
+  creator CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([creatorId, isRead])
+  @@index([creatorId, createdAt])
+  @@map("insights")
+}
+
+model AiSuggestion {
+  id                String   @id @default(cuid())
+  creatorId         String
+  interactionId     String?
+  audienceMemberId  String?
+  quickReply        String?  @db.Text
+  detailedReply     String?  @db.Text
+  personalizedReply String?  @db.Text
+  context           Json?
+  isUsed            Boolean  @default(false)
+  createdAt         DateTime @default(now())
+
+  creator CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([creatorId])
+  @@index([interactionId])
+  @@map("ai_suggestions")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  creatorId String
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  creator CreatorProfile @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+
+  @@index([creatorId, createdAt])
+  @@map("audit_logs")
+}
